@@ -28,6 +28,8 @@
     if (/Najpierw trzeba|nie ma jeszcze firmy|nie ma teraz dostępu|nie należy do tego mieszkania|zalogować/.test(m)) return m.replace(/^.*?: (?=[A-ZŁŚŻ])/, '') + (/[.!?]$/.test(m) ? '' : '.');
     return blad(e);
   };
+  // Data wiadomości jak w całej aplikacji (np. 03.12.2026), z godziną wysłania
+  const czasChatu = t => t ? dataPL(t) + ', ' + new Date(t).toLocaleTimeString('pl-PL', { hour:'2-digit', minute:'2-digit' }) : '';
   const poCzasie = (a, b) => String(a.utworzono).localeCompare(String(b.utworzono));
   const unikalne = a => [...new Set(a.filter(Boolean))];
   const lista3 = a => a.length > 1 ? a.slice(0, -1).join(', ') + ' i ' + a[a.length - 1] : (a[0] || '');
@@ -37,7 +39,7 @@
     return lista.map(m => `<div class="dymek ${m.autor === S.user.id ? 'moj' : 'inny'}" data-wiad="${esc(m.id)}">
       ${m.tresc ? `<div class="tr">${esc(m.tresc)}</div>` : ''}
       ${m.zdjecie ? (m.plik && linki[m.zdjecie] ? `<img src="${esc(linki[m.zdjecie])}" alt="Zdjęcie z chatu" data-pow="${esc(m.id)}">` : '<div class="info2">Zdjęcie zostało usunięte z Biblioteki.</div>') : ''}
-      <small>${esc(nazwy[m.autor] || 'Właściciel aplikacji')} · ${czas(m.utworzono)}</small></div>`).join('');
+      <small>${esc(nazwy[m.autor] || 'Właściciel aplikacji')} · ${czasChatu(m.utworzono)}</small></div>`).join('');
   }
   async function linkiZdjec(lista){
     const sc = lista.filter(m => m.zdjecie && m.plik).map(m => m.zdjecie); const l = {};
@@ -48,7 +50,7 @@
     app.querySelectorAll('.dymek [data-pow]').forEach(im => im.onclick = () => {
       const m = lista.find(x => String(x.id) === im.dataset.pow); if (!m) return;
       podglad({ nazwa:'Zdjęcie z chatu', sciezka:m.zdjecie, typ:'zdjecie' }, linki);
-      const i = $('#okno .info'); if (i) i.textContent = `Zdjęcie wysłane przez: ${nazwy[m.autor] || 'Właściciel aplikacji'} · ${czas(m.utworzono)}. Jest też w Bibliotece › Postępy prac. „Zamknij” wraca do chatu.`;
+      const i = $('#okno .info'); if (i) i.textContent = `Zdjęcie wysłane przez: ${nazwy[m.autor] || 'Właściciel aplikacji'} · ${czasChatu(m.utworzono)}. Jest też w Bibliotece › Postępy prac. „Zamknij” wraca do chatu.`;
     });
   }
   async function przeczytane(cel, fid, cid){

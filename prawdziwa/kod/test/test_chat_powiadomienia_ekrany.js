@@ -89,7 +89,7 @@ async function kontrola(p,gdzie,sel='#app h1,#app .intro,#app .msg,#app .empty,#
 const KOLORY=async(p,gdzie)=>{const zle=await p.evaluate(()=>{const ok=['rgb(244, 241, 234)','rgb(30, 26, 23)','rgb(184, 146, 74)','rgba(0, 0, 0, 0)','rgba(30, 26, 23, 0.75)','rgba(30, 26, 23, 0.96)','rgb(255, 0, 0)'];const bad=new Set();
   document.querySelectorAll('#app *,.top *,#oknoPow *').forEach(e=>{const s=getComputedStyle(e);if(!ok.includes(s.backgroundColor))bad.add('tło '+s.backgroundColor);if(e.innerText&&e.children.length===0&&!ok.includes(s.color))bad.add('napis '+s.color)});return [...bad]});
   spr(!zle.length,gdzie+': tylko kolory aplikacji (kremowy, czerń, złoto)'+(zle.length?' ('+zle.join(', ')+')':''))};
-const dzis=new Date().toLocaleDateString('pl-PL');
+const dzis=new Date().toLocaleDateString('pl-PL',{day:'2-digit',month:'2-digit',year:'numeric'});
 const W1='w1-wlasc',FA='fA-firma',FB='fB-firma',M1='m1-slon',M2='m2-ogr',P1='p1-salon';
 function baza(){const t=n=>new Date(Date.now()-n*60000).toISOString();return {
   mock_users:[{id:W1,email:'pati@test.pl',password:'Dobrehaslo1',confirmed:true},{id:FA,email:'firmaa@test.pl',password:'Dobrehaslo1',confirmed:true},{id:FB,email:'firmab@test.pl',password:'Dobrehaslo1',confirmed:true}],
@@ -157,7 +157,7 @@ for(const [name,vp] of [['pc',{width:1280,height:900}],['tel',{width:390,height:
  await p.waitForFunction(()=>{const i=document.querySelector('#rozmowa .dymek:last-child img');return i&&i.complete&&i.naturalWidth>0});
  const pl1=(await bazaT(p,'pliki')).filter(x=>x.folder==='postepy');const w1=(await bazaT(p,'wiadomosci'));
  spr(pl1.length===1&&pl1[0].sciezka.startsWith(W1+'/'+M1+'/postepy/')&&pl1[0].wlasciciel===W1&&w1[1].plik===pl1[0].id&&w1[1].zdjecie===pl1[0].sciezka&&!w1[1].tresc,name+' zdjęcie w chacie: wiadomość ze zdjęciem, plik w Bibliotece › Postępy prac ('+(pl1[0]&&pl1[0].sciezka.split('/').slice(0,3).join('/'))+')');
- await p.locator('#rozmowa .dymek:last-child img').click();await expect(p.locator('#okno .info')).toContainText('Zdjęcie wysłane przez: Pati');await p.click('#zamknij');spr(true,name+' kliknięcie zdjęcia w chacie: powiększenie z podpisem');
+ {const d=await p.locator('#rozmowa .dymek small').allTextContents();spr(d.length>0&&d.every(t=>/ · \d{2}\.\d{2}\.\d{4}, \d{2}:\d{2}$/.test(t.trim())),name+' data w chacie jak w całej aplikacji (DD.MM.RRRR, GG:MM): '+d.map(t=>t.trim()).join(' | '))}await p.locator('#rozmowa .dymek:last-child img').click();await expect(p.locator('#okno .info')).toContainText('Zdjęcie wysłane przez: Pati');await p.click('#zamknij');spr(true,name+' kliknięcie zdjęcia w chacie: powiększenie z podpisem');
  await kontrola(p,name+' chat z wiadomościami');await KOLORY(p,name+' chat');
  if(name==='pc')await p.screenshot({path:path.join(dir,'chat_pc.png'),fullPage:true});else await p.screenshot({path:path.join(dir,'chat_tel.png'),fullPage:true});
  await p.click('#wroc');await p.click('#biblioteka');await expect(p.locator('.fold:has(b:text-is("Postępy prac")) small')).toContainText('1 plik');spr(true,name+' Biblioteka › Postępy prac: 1 plik (zdjęcie z chatu)');
