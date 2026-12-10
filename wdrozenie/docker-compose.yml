@@ -94,10 +94,11 @@ services:
       - "${DANE}/klucze:/klucze:ro"
       - "./narzedzia/start-logowanie.sh:/narzedzia/start-logowanie.sh:ro"
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:9999/health"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9999/health"]
       interval: 5s
       timeout: 5s
       retries: 30
+      start_period: 60s
     restart: unless-stopped
 
   rest:
@@ -133,10 +134,11 @@ services:
       - "${DANE}/klucze:/klucze:ro"
       - "./narzedzia/start-pliki.sh:/narzedzia/start-pliki.sh:ro"
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:5000/status"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:5000/status"]
       interval: 5s
       timeout: 5s
       retries: 30
+      start_period: 120s
     restart: unless-stopped
 
   migracja:
