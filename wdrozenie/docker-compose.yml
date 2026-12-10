@@ -1,0 +1,174 @@
+# Flip na serwerze SkalUp (automat wdrożeń, repo skalup-dev/serwer).
+# Automat podaje: PORT, DANE, SEKRETY, ADRES, SRODOWISKO.
+#
+# Co tu działa (wszystko na serwerze, bez Supabase w chmurze):
+#   baza       – PostgreSQL (dane w ${DANE}/baza)
+#   logowanie  – konta i maile (GoTrue)
+#   rest       – tabele i funkcje dla aplikacji (PostgREST)
+#   pliki      – zdjęcia i PDF (dane w ${DANE}/pliki)
+#   brama      – strona aplikacji + jedno wejście dla wszystkiego, na 127.0.0.1:${PORT}
+#
+# Hasła i klucze aplikacji robią się same przy pierwszym starcie (${DANE}/klucze).
+# W pliku ${SEKRETY} są tylko rzeczy z zewnątrz (patrz README.md w tym folderze).
+
+x-sekrety: &sekrety
+  env_file:
+    - "${SEKRETY}"
+
+services:
+  klucze:
+    # obraz „pliki” ma node – tu tylko robi klucze i wychodzi
+    image: supabase/storage-api:v1.98.7
+    entrypoint: ["node", "/narzedzia/klucze.js"]
+    user: "0:0"
+    environment:
+      ADRES: "${ADRES}"
+    volumes:
+      - "${DANE}:/dane"
+      - "./narzedzia/klucze.js:/narzedzia/klucze.js:ro"
+    restart: "no"
+
+  baza:
+    image: supabase/postgres:17.6.1.136
+    depends_on:
+      klucze:
+        condition: service_completed_successfully
+    entrypoint: ["bash", "-c", "set -a; . /klucze/wspolne.env; set +a; export PGPASSWORD=$$POSTGRES_PASSWORD; exec docker-entrypoint.sh \"$$@\"", "--"]
+    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf", "-c", "log_min_messages=fatal"]
+    environment:
+      POSTGRES_HOST: /var/run/postgresql
+      PGPORT: "5432"
+      POSTGRES_PORT: "5432"
+      PGDATABASE: postgres
+      POSTGRES_DB: postgres
+      JWT_EXP: "3600"
+    volumes:
+      - "./baza/roles.sql:/docker-entrypoint-initdb.d/init-scripts/99-roles.sql:ro"
+      - "./baza/jwt.sql:/docker-entrypoint-initdb.d/init-scripts/99-jwt.sql:ro"
+      - "${DANE}/baza:/var/lib/postgresql/data"
+      - "baza-ustawienia:/etc/postgresql-custom"   # pliki ustawień z obrazu (wolumin, nie DANE)
+      - "${DANE}/klucze:/klucze:ro"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "localhost"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  logowanie:
+    image: supabase/gotrue:v2.199.0
+    <<: *sekrety
+    depends_on:
+      baza:
+        condition: service_healthy
+    entrypoint: ["sh", "/narzedzia/start-logowanie.sh"]
+    environment:
+      ADRES: "${ADRES}"
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: "9999"
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_MAX_POOL_SIZE: "10"
+      GOTRUE_DB_MAX_IDLE_POOL_SIZE: "10"
+      GOTRUE_DISABLE_SIGNUP: "false"
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_EXP: "3600"
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_EXTERNAL_PHONE_ENABLED: "false"
+      GOTRUE_EXTERNAL_ANONYMOUS_USERS_ENABLED: "false"
+      GOTRUE_SMTP_HOST: smtp.resend.com
+      GOTRUE_SMTP_PORT: "465"
+      GOTRUE_SMTP_USER: resend
+      GOTRUE_SMTP_ADMIN_EMAIL: no-reply@skalup.pl
+      GOTRUE_SMTP_SENDER_NAME: Flip
+      GOTRUE_MAILER_URLPATHS_INVITE: /auth/v1/verify
+      GOTRUE_MAILER_URLPATHS_CONFIRMATION: /auth/v1/verify
+      GOTRUE_MAILER_URLPATHS_RECOVERY: /auth/v1/verify
+      GOTRUE_MAILER_URLPATHS_EMAIL_CHANGE: /auth/v1/verify
+      GOTRUE_MAILER_TEMPLATES_CONFIRMATION: http://brama/maile/potwierdzenie-rejestracji.html
+      GOTRUE_MAILER_TEMPLATES_RECOVERY: http://brama/maile/reset-hasla.html
+      GOTRUE_MAILER_SUBJECTS_CONFIRMATION: "Flip – potwierdzenie nowego konta"
+      GOTRUE_MAILER_SUBJECTS_RECOVERY: "Flip – ustawienie nowego hasła"
+    volumes:
+      - "${DANE}/klucze:/klucze:ro"
+      - "./narzedzia/start-logowanie.sh:/narzedzia/start-logowanie.sh:ro"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:9999/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  rest:
+    image: postgrest/postgrest:v14.18
+    depends_on:
+      baza:
+        condition: service_healthy
+    # obraz nie ma powłoki: ustawienia (z hasłem) czyta z pliku zrobionego przez „klucze”
+    command: ["/bin/postgrest", "/klucze/postgrest.conf"]
+    volumes:
+      - "${DANE}/klucze:/klucze:ro"
+    restart: unless-stopped
+
+  pliki:
+    image: supabase/storage-api:v1.98.7
+    depends_on:
+      baza:
+        condition: service_healthy
+    entrypoint: ["sh", "/narzedzia/start-pliki.sh"]
+    environment:
+      ADRES: "${ADRES}"
+      REQUEST_ALLOW_X_FORWARDED_PATH: "true"
+      FILE_SIZE_LIMIT: "52428800"
+      UPLOAD_SIGNED_URL_EXPIRATION_TIME: "7200"
+      STORAGE_BACKEND: file
+      GLOBAL_S3_BUCKET: stub
+      FILE_STORAGE_BACKEND_PATH: /var/lib/storage
+      TENANT_ID: stub
+      REGION: stub
+      ENABLE_IMAGE_TRANSFORMATION: "false"
+    volumes:
+      - "${DANE}/pliki:/var/lib/storage"
+      - "${DANE}/klucze:/klucze:ro"
+      - "./narzedzia/start-pliki.sh:/narzedzia/start-pliki.sh:ro"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:5000/status"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  migracja:
+    # obraz bazy ma psql, pg_dump i curl – tu tylko raz przygotowuje bazę i wychodzi
+    image: supabase/postgres:17.6.1.136
+    <<: *sekrety
+    depends_on:
+      logowanie:
+        condition: service_healthy
+      pliki:
+        condition: service_healthy
+      rest:
+        condition: service_started
+    entrypoint: ["bash", "/narzedzia/migracja.sh"]
+    volumes:
+      - "${DANE}:/dane"
+      - "./narzedzia/migracja.sh:/narzedzia/migracja.sh:ro"
+      - "../prawdziwa/kod:/kod:ro"
+    restart: "no"
+
+  brama:
+    build:
+      context: ..
+      dockerfile: wdrozenie/brama/Dockerfile
+    depends_on:
+      migracja:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${PORT}:80"
+    volumes:
+      - "${DANE}/klucze/config.js:/srv/strona/prawdziwa/config.js:ro"
+    restart: unless-stopped
+
+volumes:
+  baza-ustawienia:
