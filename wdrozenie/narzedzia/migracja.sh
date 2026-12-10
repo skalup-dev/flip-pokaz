@@ -49,6 +49,10 @@ z_chmury() {
   local zrzut=/tmp/zrzut_public.sql
   pg_dump "$ZRODLO" --schema=public --no-owner --no-publications --no-subscriptions -f "$zrzut"
   sed -i 's/^CREATE SCHEMA public;/-- CREATE SCHEMA public; (już jest)/' "$zrzut"
+  # ustawienie kolumn dodawane tylko w chmurze Supabase (pg_attver) — zwykły PostgreSQL go nie zna, pomijamy
+  log "Pomijam ustawienia tylko z chmury (pg_attver): $(grep -c 'SET (pg_attver=' "$zrzut" || true)"
+  sed -i '/ALTER COLUMN .* SET (pg_attver=[0-9]*);$/d' "$zrzut"
+  if grep -q 'pg_attver' "$zrzut"; then blad "w zrzucie zostało pg_attver w nieznanym miejscu"; fi
   { echo "SET session_replication_role = replica;"; cat "$zrzut"; echo "SET session_replication_role = origin;"; } |
     qq "$LOKALNA" -f -
   rm -f "$zrzut"
