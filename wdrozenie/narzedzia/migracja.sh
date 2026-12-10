@@ -11,6 +11,7 @@
 set -euo pipefail
 
 ZNACZNIK=/dane/migracja_zrobiona
+PLIKI_ZROBIONE=/dane/pliki_skopiowane
 KOD=/kod
 set -a; . /dane/klucze/wspolne.env; set +a
 LOKALNA="postgres://supabase_admin:${POSTGRES_PASSWORD}@baza:5432/postgres"
@@ -77,28 +78,7 @@ z_chmury() {
      from pg_policies where schemaname='storage' and tablename='objects'" | qq "$LOKALNA" -f -
   log "Zasady dostępu do plików: $(q "$LOKALNA" "select count(*) from pg_policies where schemaname='storage' and tablename='objects'")"
 
-  # 5. same pliki (pobierz z chmury, wgraj tutaj, przywróć właściciela)
-  local n=0 b nazwa o oi typ sciezka
-  while IFS=$'\t' read -r b nazwa o oi typ; do
-    [ -n "$b" ] || continue
-    if [ -z "$ZRODLO_URL" ] || [ -z "${ZRODLO_KLUCZ:-}" ]; then
-      log "UWAGA: brak ZRODLO_URL / ZRODLO_KLUCZ – plik do wgrania ręcznie: $b/$nazwa"; continue
-    fi
-    sciezka=$(printf '%s/%s' "$b" "$nazwa" | jq_esc)
-    curl -fsS --max-time 120 -H "apikey: $ZRODLO_KLUCZ" -H "Authorization: Bearer $ZRODLO_KLUCZ" \
-      "$ZRODLO_URL/storage/v1/object/$sciezka" -o /tmp/plik
-    curl -fsS --max-time 120 -X POST -H "Authorization: Bearer $SERVICE_ROLE_KEY" -H "apikey: $SERVICE_ROLE_KEY" \
-      -H "x-upsert: true" -H "Content-Type: ${typ:-application/octet-stream}" --data-binary @/tmp/plik \
-      "$PLIKI/object/$sciezka" >/dev/null
-    qq "$LOKALNA" -v b="$b" -v n="$nazwa" -v o="$o" -v oi="$oi" <<'SQL'
-update storage.objects set owner = nullif(:'o','')::uuid, owner_id = nullif(:'oi','')
- where bucket_id = :'b' and name = :'n';
-SQL
-    n=$((n+1))
-  done < <(psql "$ZRODLO" -X -q -v ON_ERROR_STOP=1 -At -F $'\t' -c "select bucket_id, name, coalesce(owner::text,''), coalesce(owner_id,''), coalesce(metadata->>'mimetype','')
-             from storage.objects")
-  rm -f /tmp/plik
-  log "Pliki skopiowane: $n"
+  kopiuj_pliki
 }
 
 # kodowanie ścieżki do adresu (każdy znak poza bezpiecznymi -> %XX), bez zewnętrznych programów
@@ -112,6 +92,33 @@ jq_esc() {
   printf '%s' "$out"
 }
 
+kopiuj_pliki() {
+  # same pliki (pobierz z chmury, wgraj tutaj, przywróć właściciela); bez klucza — tylko lista, spróbujemy później
+  if [ -z "$ZRODLO_URL" ] || [ -z "${ZRODLO_KLUCZ:-}" ]; then
+    log "Pliki: brak ZRODLO_KLUCZ – skopiuję je, gdy klucz będzie w sejfie."; return 0
+  fi
+  local n=0 b nazwa o oi typ sciezka lista
+  lista=$(psql "$ZRODLO" -X -q -v ON_ERROR_STOP=1 -At -F $'\t' -c "select bucket_id, name, coalesce(owner::text,''), coalesce(owner_id,''), coalesce(metadata->>'mimetype','') from storage.objects") \
+    || blad "nie mogę odczytać listy plików z chmury"
+  while IFS=$'\t' read -r b nazwa o oi typ; do
+    [ -n "$b" ] || continue
+    sciezka=$(printf '%s/%s' "$b" "$nazwa" | jq_esc)
+    curl -fsS --max-time 120 -H "apikey: $ZRODLO_KLUCZ" -H "Authorization: Bearer $ZRODLO_KLUCZ" \
+      "$ZRODLO_URL/storage/v1/object/$sciezka" -o /tmp/plik
+    curl -fsS --max-time 120 -X POST -H "Authorization: Bearer $SERVICE_ROLE_KEY" -H "apikey: $SERVICE_ROLE_KEY" \
+      -H "x-upsert: true" -H "Content-Type: ${typ:-application/octet-stream}" --data-binary @/tmp/plik \
+      "$PLIKI/object/$sciezka" >/dev/null
+    qq "$LOKALNA" -v b="$b" -v n="$nazwa" -v o="$o" -v oi="$oi" <<'SQL'
+update storage.objects set owner = nullif(:'o','')::uuid, owner_id = nullif(:'oi','')
+ where bucket_id = :'b' and name = :'n';
+SQL
+    n=$((n+1))
+  done <<< "$lista"
+  rm -f /tmp/plik
+  log "Pliki skopiowane: $n"
+  touch "$PLIKI_ZROBIONE"
+}
+
 z_repo() {
   log "Brak ZRODLO_DB_URL: zakładam pustą bazę z plików SQL w repo."
   local p
@@ -120,7 +127,14 @@ z_repo() {
   done
 }
 
-if [ -f "$ZNACZNIK" ]; then log "Już zrobione wcześniej, nic nie robię."; exit 0; fi
+if [ -f "$ZNACZNIK" ]; then
+  if [ -n "$ZRODLO" ] && [ ! -f "$PLIKI_ZROBIONE" ] && grep -q chmura "$ZNACZNIK"; then
+    log "Baza już przeniesiona – dokładam tylko pliki."; kopiuj_pliki
+  else
+    log "Już zrobione wcześniej, nic nie robię."
+  fi
+  exit 0
+fi
 [ "$(q "$LOKALNA" "select count(*) from pg_tables where schemaname='public'")" = "0" ] ||
   blad "w bazie są już tabele aplikacji, a nie ma znacznika – nic nie nadpisuję."
 
