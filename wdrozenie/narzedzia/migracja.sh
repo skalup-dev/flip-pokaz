@@ -77,7 +77,9 @@ z_chmury() {
   local n=0 b nazwa o oi typ sciezka
   while IFS=$'\t' read -r b nazwa o oi typ; do
     [ -n "$b" ] || continue
-    [ -n "$ZRODLO_URL" ] && [ -n "${ZRODLO_KLUCZ:-}" ] || blad "Są pliki w chmurze, a brak ZRODLO_URL / ZRODLO_KLUCZ w SEKRETY."
+    if [ -z "$ZRODLO_URL" ] || [ -z "${ZRODLO_KLUCZ:-}" ]; then
+      log "UWAGA: brak ZRODLO_URL / ZRODLO_KLUCZ – plik do wgrania ręcznie: $b/$nazwa"; continue
+    fi
     sciezka=$(printf '%s/%s' "$b" "$nazwa" | jq_esc)
     curl -fsS --max-time 120 -H "apikey: $ZRODLO_KLUCZ" -H "Authorization: Bearer $ZRODLO_KLUCZ" \
       "$ZRODLO_URL/storage/v1/object/$sciezka" -o /tmp/plik
